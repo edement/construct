@@ -1,0 +1,8 @@
+.go/
+.gocache/
+.npm/
+.tools/
+bin/
+frontend/dist/
+frontend/node_modules/
+runtime/python/

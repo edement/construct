@@ -1,0 +1,5 @@
+[
+  {"time": 0.1, "source": "sensor-b", "value": 22},
+  {"time": 2.1, "source": "sensor-b", "value": 23},
+  {"time": 4.1, "source": "sensor-b", "value": 24}
+]

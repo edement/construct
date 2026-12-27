@@ -1,0 +1,68 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #ededf0;
+  background: #212124;
+  color-scheme: dark;
+  font-size: 14px;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, input, select, textarea { border: 1px solid #44444c; border-radius: 6px; background: #27272c; padding: 7px 10px; }
+button { cursor: pointer; white-space: nowrap; }
+button:hover { background: #33333b; }
+button:disabled { opacity: .48; cursor: default; }
+.primary { background: #4f3378; border-color: #72549b; }
+.primary:hover { background: #62438f; }
+:focus-visible { outline: 2px solid #bd9de9; outline-offset: 2px; }
+h2 { font-size: 15px; margin: 0; }
+h3 { font-size: 14px; }
+
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(215px, 22vw, 320px); height: 100dvh; }
+.work-area { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; }
+.toolbar, .bank header { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 16px; border-bottom: 1px solid #38383f; }
+.toolbar { background: #242428; justify-content: space-between; }
+.project-title { min-width: 100px; max-width: 250px; width: 100%; background: transparent; border-color: transparent; font-weight: 600; }
+.project-title:hover, .project-title:focus { border-color: #44444c; }
+.toolbar-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.bank { background: #19191c; border-left: 1px solid #38383f; min-height: 0; display: flex; flex-direction: column; }
+.bank header { justify-content: space-between; }
+.bank ul { list-style: none; padding: 8px; margin: 0; overflow: auto; }
+.bank li { display: flex; gap: 4px; padding: 2px; }
+.bank .template { flex: 1; text-align: left; border-color: transparent; background: transparent; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bank .template:hover { background: #2b2535; }
+.board { position: relative; overflow: hidden; }
+.empty-board { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: #b6b3be; }
+.status { min-height: 38px; padding: 9px 16px; border-top: 1px solid #38383f; color: #c1bdca; }
+.block { width: 100%; height: 100%; padding: 10px 12px; display: grid; align-content: center; gap: 3px; border: 1px solid #50505b; border-radius: 8px; background: #2b2b30; cursor: grab; }
+.block span, .block small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block small { color: #bfbbc8; }
+.block.selected { border-color: #b28cde; }
+.block.invalid { border-color: #d78a9b; }
+.connections { overflow: visible; pointer-events: none; position: absolute; }
+.wire { fill: none; stroke: #ab91cc; stroke-width: 1.6; }
+.wire.ghost { stroke-dasharray: 6 5; opacity: .8; }
+.wire-hit { fill: none; stroke: transparent; stroke-width: 13; pointer-events: stroke; }
+.menu { position: fixed; z-index: 20; display: grid; gap: 4px; width: max-content; min-width: 155px; max-width: 220px; padding: 6px; background: #29282e; border: 1px solid #50495b; border-radius: 8px; box-shadow: 0 8px 26px #0007; }
+.menu button { text-align: left; border-color: transparent; }
+.menu p { margin: 5px 8px; }
+.backdrop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: #0008; }
+.dialog { width: min(540px, 90vw); max-height: 88vh; overflow: auto; border: 1px solid #50495b; border-radius: 10px; background: #242429; padding: 16px; }
+.dialog header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; }
+.dialog form { display: grid; gap: 10px; }
+.dialog label { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.dialog footer { display: flex; justify-content: flex-end; }
+.dialog textarea, .dialog pre { font-family: Consolas, monospace; }
+.dialog textarea { resize: vertical; }
+.dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; padding: 9px; background: #19191c; }
+.dialog details { padding-block: 4px; }
+.dialog details label, .dialog details button { margin-top: 6px; }
+.dialog .project-choice { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
+.line { display: flex; align-items: center; gap: 8px; }
+.line input, .line select { flex: 1; min-width: 0; }
+
+@media (max-width: 900px) {
+  .toolbar { align-items: flex-start; flex-direction: column; gap: 5px; }
+  .toolbar-actions { justify-content: flex-start; }
+}
