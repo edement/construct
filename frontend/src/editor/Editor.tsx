@@ -1,23 +1,14 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
-import { ReactFlow, useReactFlow, applyNodeChanges, type NodeProps } from '@xyflow/react'
-import { Connections, type Draft } from './Connections'
-import { BlockSettings, Dialog, TemplateForm } from './Dialogs'
-import { anchorAt, freePosition, newProject, reaches, size, type Block, type Project, type RunResult, type Template, type Wire } from './model'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { Board, type BoardHandle, type BoardPointer } from './Board'
+import { BlockSettings, Dialog, SaveProjectForm, TemplateForm } from './Dialogs'
+import { FileMenu } from './FileMenu'
+import { anchorAt, freePosition, newProject, reaches, size, type Block, type Draft, type Point, type Project, type RunResult, type Template, type Wire } from './model'
 import { desktop } from './desktop'
 
 type Menu =
-  | { kind: 'block'; x: number; y: number; block: Block }
+  | { kind: 'block'; x: number; y: number; world: Point; block: Block }
   | { kind: 'wire'; x: number; y: number; wire: Wire }
   | { kind: 'confirm'; x: number; y: number; wire: Wire; choices: string[] }
-
-function BlockView({ data, selected }: NodeProps<Block>) {
-  return <div className={`block${selected ? ' selected' : ''}${data.error ? ' invalid' : ''}`} title={data.error || data.template.title}>
-    <span>{data.template.title}</span>
-    <small>{data.error ? 'Ошибка обработки' : data.template.operation === 'python' ? 'Python' : `Входы ${data.template.inputs.length} · Выходы ${data.template.outputs.length}`}</small>
-  </div>
-}
-
-const nodeTypes = { block: BlockView }
 
 export function Editor() {
   const [project, setProject] = useState(newProject)
@@ -25,15 +16,18 @@ export function Editor() {
   const [menu, setMenu] = useState<Menu>()
   const [draft, setDraft] = useState<Draft>()
   const [configuration, setConfiguration] = useState<Block>()
-  const [templateForm, setTemplateForm] = useState<{ template?: Template }>()
+  const [templateForm, setTemplateForm] = useState<{ template?: Template; blockId?: string }>()
+  const [saveDialog, setSaveDialog] = useState<'first' | 'copy'>()
+  const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [projects, setProjects] = useState<{ id: string; title: string }[]>()
   const [result, setResult] = useState<RunResult>()
   const [showResult, setShowResult] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [dirty, setDirty] = useState(false)
-  const board = useRef<HTMLDivElement>(null)
-  const flow = useReactFlow<Block>()
+  const board = useRef<BoardHandle>(null)
+  const revision = useRef(0)
   const { blocks, wires } = project
 
   useEffect(() => {
@@ -45,55 +39,61 @@ export function Editor() {
     setDraft(undefined)
   }
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+  const handleKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.ctrlKey && !event.altKey && !event.metaKey && (event.code === 'KeyS' || event.key.toLowerCase() === 's')) {
+      event.preventDefault()
+      if (!event.repeat && !event.isComposing && !configuration && !templateForm && !projects && !showResult && !saveDialog) {
+        requestSave(event.shiftKey)
+      }
+    } else if (event.key === 'Escape') {
       cancelConnection()
       setConfiguration(undefined)
       setTemplateForm(undefined)
       setProjects(undefined)
       setShowResult(false)
+      if (!saving) setSaveDialog(undefined)
     }
+  })
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => handleKey(event)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  function markDirty() {
+    revision.current++
+    setDirty(true)
+  }
+
   function add(template: Template) {
-    const area = board.current?.getBoundingClientRect()
-    if (!area) return
-    const center = flow.screenToFlowPosition({ x: area.left + area.width / 2, y: area.top + area.height / 2 })
-    const position = freePosition({ x: center.x - size.width / 2, y: center.y - size.height / 2 }, blocks)
+    const position = board.current?.placeBlock(blocks)
+    if (!position) return
     const block: Block = {
       id: crypto.randomUUID(), type: 'block', position,
       width: size.width, height: size.height, data: { template, params: { ...template.defaults } },
     }
     setProject(current => ({ ...current, blocks: [...current.blocks, block] }))
-    setDirty(true)
-    const screen = flow.flowToScreenPosition(position)
-    if (screen.x < area.left || screen.y < area.top ||
-        screen.x + size.width * flow.getZoom() > area.right || screen.y + size.height * flow.getZoom() > area.bottom) {
-      void flow.setCenter(position.x + size.width / 2, position.y + size.height / 2, { zoom: flow.getZoom(), duration: 160 })
-    }
+    markDirty()
     cancelConnection()
   }
 
-  function startLink(block: Block, output: string, x: number, y: number) {
-    const cursor = flow.screenToFlowPosition({ x, y })
+  function startLink(block: Block, output: string, cursor: Point) {
     setDraft({ from: block.id, output, cursor, start: anchorAt(block, cursor) })
     setMenu(undefined)
     setStatus('')
   }
 
-  function targetLink(event: MouseEvent, block: Block) {
+  function targetLink({ client, world }: BoardPointer, block: Block) {
     if (!draft || menu?.kind === 'confirm') return
     const choices = block.data.template.inputs.filter(input => !wires.some(wire => wire.to === block.id && wire.input === input))
     if (!choices.length || reaches(wires, block.id, draft.from)) {
       setStatus(choices.length ? 'Связь образует цикл.' : 'У блока нет свободного входа.')
       return
     }
-    const end = anchorAt(block, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }))
+    const end = anchorAt(block, world)
     const wire = { id: crypto.randomUUID(), from: draft.from, output: draft.output, to: block.id, input: choices[0], start: draft.start, end }
-    setMenu({ kind: 'confirm', x: event.clientX, y: event.clientY, wire, choices })
+    setMenu({ kind: 'confirm', ...client, wire, choices })
   }
 
   function deleteBlock(id: string) {
@@ -102,17 +102,75 @@ export function Editor() {
       blocks: current.blocks.filter(block => block.id !== id),
       wires: current.wires.filter(wire => wire.from !== id && wire.to !== id),
     }))
-    setDirty(true)
+    markDirty()
     cancelConnection()
   }
 
-  async function save() {
-    if (!project.title.trim()) { setStatus('Введите название схемы.'); return }
+  async function persistProject(title: string, copy = false) {
+    const snapshot = { ...project, id: copy ? crypto.randomUUID() : project.id, title }
+    const savedRevision = revision.current
+    setSaving(true)
     try {
-      await desktop.saveProject(project)
-      setDirty(false)
-      setStatus('Схема сохранена')
-    } catch (reason) { setStatus(String(reason)) }
+      await desktop.saveProject(snapshot)
+      setProject(current => ({
+        ...current, id: snapshot.id, title: current.title === project.title ? snapshot.title : current.title,
+      }))
+      setSaved(true)
+      if (revision.current === savedRevision) setDirty(false)
+      setSaveDialog(undefined)
+      setStatus(copy ? 'Схема сохранена как новая' : 'Схема сохранена')
+    } finally { setSaving(false) }
+  }
+
+  function requestSave(copy: boolean) {
+    if (saving || saveDialog) return
+    if (copy || !saved || !project.title.trim()) {
+      cancelConnection()
+      setSaveDialog(copy ? 'copy' : 'first')
+    } else {
+      void persistProject(project.title.trim()).catch(reason => setStatus(String(reason)))
+    }
+  }
+
+  function createNew() {
+    if (confirmDiscard()) replaceProject(newProject())
+  }
+
+  function editBlock(block: Block) {
+    if (block.data.template.operation === 'python') {
+      setTemplateForm({
+        blockId: block.id,
+        template: { ...block.data.template, defaults: block.data.params },
+      })
+    } else {
+      setConfiguration(block)
+    }
+    cancelConnection()
+  }
+
+  async function saveTemplate(draft: Template, copy: boolean) {
+    const latest = templates.find(item => item.id === draft.id)
+    const template = copy ? { ...draft, id: crypto.randomUUID(), version: 1 }
+      : { ...draft, version: (latest?.version ?? draft.version - 1) + 1 }
+    await desktop.saveTemplate(template)
+    setTemplates(current => latest && !copy
+      ? current.map(item => item.id === template.id ? template : item) : [...current, template])
+    const blockId = templateForm?.blockId
+    if (blockId) {
+      const keep = (wire: Wire) =>
+        (wire.from !== blockId || template.outputs.includes(wire.output)) &&
+        (wire.to !== blockId || template.inputs.includes(wire.input))
+      const removed = wires.length - wires.filter(keep).length
+      setProject(current => ({
+        ...current,
+        blocks: current.blocks.map(block => block.id === blockId
+          ? { ...block, data: { template, params: { ...template.defaults } } } : block),
+        wires: current.wires.filter(keep),
+      }))
+      markDirty()
+      setStatus(removed ? `Блок обновлён. Удалено связей с изменёнными портами: ${removed}.` : 'Блок на доске обновлён.')
+    }
+    setTemplateForm(undefined)
   }
 
   async function run() {
@@ -131,15 +189,15 @@ export function Editor() {
     finally { setBusy(false) }
   }
 
-  function replaceProject(next: Project) {
+  function replaceProject(next: Project, existing = false) {
     setProject(next)
+    setSaved(existing)
     setDirty(false)
     setResult(undefined)
     cancelConnection()
     setProjects(undefined)
     setStatus('')
-    void flow.setViewport({ x: 0, y: 0, zoom: 1 })
-    if (next.blocks.length) requestAnimationFrame(() => { void flow.fitView({ padding: .2, maxZoom: 1 }) })
+    board.current?.fit(next.blocks)
   }
 
   const confirmDiscard = () => !dirty || window.confirm('Схема содержит несохранённые изменения. Продолжить?')
@@ -147,60 +205,42 @@ export function Editor() {
   return <main className="workspace">
     <section className="work-area">
       <header className="toolbar">
-        <input aria-label="Название схемы" className="project-title" value={project.title} onChange={event => {
-          setProject(current => ({ ...current, title: event.target.value }))
-          setDirty(true)
-        }} />
+        <FileMenu actions={[
+            { label: 'Создать', disabled: saving, run: () => createNew() },
+            { label: 'Сохранить', shortcut: 'Ctrl + S', disabled: saving, run: () => requestSave(false) },
+            { label: 'Сохранить как', shortcut: 'Ctrl + Shift + S', disabled: saving, run: () => requestSave(true) },
+            { label: 'Открыть', disabled: busy || saving, run: async () => {
+              try { setProjects(await desktop.projects()) }
+              catch (reason) { setStatus(String(reason)) }
+            } },
+          ]} />
+        <div className="project-title">
+          {project.title}
+        </div>
         <div className="toolbar-actions">
-          <button disabled={busy} onClick={() => { if (confirmDiscard()) replaceProject(newProject()) }}>Новая</button>
-          <button disabled={busy} onClick={async () => {
-            try { setProjects(await desktop.projects()) }
-            catch (reason) { setStatus(String(reason)) }
-          }}>Открыть</button>
-          <button onClick={() => void save()}>Сохранить</button>
           {result && <button onClick={() => setShowResult(true)}>Результат</button>}
           <button className="primary" onClick={() => void run()} disabled={busy || !blocks.length}>Запустить</button>
           {busy && <button onClick={() => { void desktop.cancelRun().catch(reason => setStatus(String(reason))) }}>Отменить</button>}
         </div>
       </header>
-      <div className="board" ref={board}
-        onMouseMove={event => {
-          if (draft && !menu) setDraft({ ...draft, cursor: flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }) })
+      <Board ref={board} blocks={blocks} wires={wires} draft={draft}
+        pending={menu?.kind === 'confirm' ? menu.wire : undefined}
+        onGestureStart={() => setMenu(undefined)}
+        onEmpty={cancelConnection} onConnect={targetLink} onEditBlock={editBlock}
+        onBlockMenu={({ client, world }, block) => {
+          cancelConnection()
+          setMenu({ kind: 'block', ...client, world, block })
         }}
-        onContextMenu={event => event.preventDefault()}>
-        <ReactFlow nodes={blocks} nodeTypes={nodeTypes} panOnDrag={[1]} zoomOnScroll={false}
-          zoomOnDoubleClick={false} preventScrolling nodesDraggable={!draft} nodesConnectable={false}
-          minZoom={.25} maxZoom={1.5} deleteKeyCode={null}
-          onNodesChange={changes => {
-            const allowed = changes.filter(change => change.type !== 'remove')
-            setProject(current => ({ ...current, blocks: applyNodeChanges(allowed, current.blocks) }))
-          }}
-          onNodeDragStart={() => setMenu(undefined)}
-          onNodeDragStop={(_, block) => {
-            setProject(current => ({ ...current, blocks: current.blocks.map(item => item.id === block.id
-              ? { ...item, position: freePosition(block.position, current.blocks, block.id) } : item) }))
-            setDirty(true)
-          }}
-          onNodeClick={targetLink}
-          onNodeDoubleClick={(_, block) => { if (!draft) setConfiguration(block) }}
-          onNodeContextMenu={(event, block) => {
-            event.preventDefault()
-            cancelConnection()
-            setMenu({ kind: 'block', x: event.clientX, y: event.clientY, block })
-          }}
-          onPaneClick={cancelConnection}
-          onPaneContextMenu={event => { event.preventDefault(); cancelConnection() }}>
-          <Connections blocks={blocks} wires={wires} draft={draft} pending={menu?.kind === 'confirm' ? menu.wire : undefined}
-            onMenu={(wire, event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              cancelConnection()
-              setMenu({ kind: 'wire', x: event.clientX, y: event.clientY, wire })
-            }} />
-        </ReactFlow>
-        {!blocks.length && <div className="empty-board">Выберите блок в банке, чтобы начать схему.</div>}
-      </div>
-      <footer className="status" role="status">{status || (draft ? 'Выберите блок для подключения. Esc — отмена.' : 'Удерживайте колёсико, чтобы перемещаться по доске.')}</footer>
+        onWireMenu={(client, wire) => {
+          cancelConnection()
+          setMenu({ kind: 'wire', ...client, wire })
+        }}
+        onMoveBlock={(id, position) => {
+          setProject(current => ({ ...current, blocks: current.blocks.map(block => block.id === id
+            ? { ...block, position: freePosition(position, current.blocks, id) } : block) }))
+          markDirty()
+        }} />
+      <footer className="status" role="status">{status || (draft ? 'Выберите блок для подключения. Esc — отмена.' : 'Перетащите пустой участок доски левой кнопкой.')}</footer>
     </section>
     <aside className="bank">
       <header><h2>Банк блоков</h2><button onClick={() => setTemplateForm({})}>Создать блок</button></header>
@@ -212,15 +252,15 @@ export function Editor() {
     </aside>
     {menu && <div className="menu" style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 230)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 190)) }}>
       {menu.kind === 'block' && <>
-        {menu.block.data.template.outputs.map(output => <button key={output} onClick={() => startLink(menu.block, output, menu.x, menu.y)}>
+        {menu.block.data.template.outputs.map(output => <button key={output} onClick={() => startLink(menu.block, output, menu.world)}>
           Добавить вывод{menu.block.data.template.outputs.length > 1 ? ` · ${output}` : ''}
         </button>)}
-        <button onClick={() => { setConfiguration(menu.block); cancelConnection() }}>Настроить</button>
+        <button onClick={() => editBlock(menu.block)}>Настроить</button>
         <button onClick={() => deleteBlock(menu.block.id)}>Удалить блок</button>
       </>}
       {menu.kind === 'wire' && <button onClick={() => {
         setProject(current => ({ ...current, wires: current.wires.filter(wire => wire.id !== menu.wire.id) }))
-        setDirty(true)
+        markDirty()
         cancelConnection()
       }}>Удалить связь</button>}
       {menu.kind === 'confirm' && <>
@@ -231,7 +271,7 @@ export function Editor() {
         </select>}
         <div className="line"><button className="primary" onClick={() => {
           setProject(current => ({ ...current, wires: [...current.wires, menu.wire] }))
-          setDirty(true)
+          markDirty()
           cancelConnection()
         }}>Да</button><button onClick={cancelConnection}>Нет</button></div>
       </>}
@@ -240,22 +280,23 @@ export function Editor() {
       <BlockSettings block={configuration} chooseFile={desktop.chooseFile} onSave={params => {
         setProject(current => ({ ...current, blocks: current.blocks.map(block => block.id === configuration.id
           ? { ...block, data: { ...block.data, params } } : block) }))
-        setDirty(true)
+        markDirty()
         setConfiguration(undefined)
       }} />
     </Dialog>}
     {templateForm && <Dialog title={templateForm.template ? 'Изменить шаблон' : 'Создать Python-блок'} onClose={() => setTemplateForm(undefined)}>
-      <TemplateForm template={templateForm.template} onSave={async template => {
-        await desktop.saveTemplate(template)
-        setTemplates(await desktop.templates())
-        setTemplateForm(undefined)
-      }} onTest={desktop.test} />
+      <TemplateForm template={templateForm.template} onSave={saveTemplate} onTest={desktop.test} />
+    </Dialog>}
+    {saveDialog && <Dialog title={saveDialog === 'copy' ? 'Сохранить схему как' : 'Сохранить схему'}
+      onClose={() => { if (!saving) setSaveDialog(undefined) }}>
+      <SaveProjectForm title={saveDialog === 'copy' ? project.title + ' — копия' : project.title}
+        onSave={title => persistProject(title, saveDialog === 'copy')} />
     </Dialog>}
     {projects && <Dialog title="Открыть схему" onClose={() => setProjects(undefined)}>
       {projects.length === 0 && <p>Сохранённых схем пока нет.</p>}
       {projects.map(item => <button className="project-choice" key={item.id} onClick={async () => {
         if (!confirmDiscard()) return
-        try { replaceProject(await desktop.openProject(item.id)) }
+        try { replaceProject(await desktop.openProject(item.id), true) }
         catch (reason) { setStatus(String(reason)); setProjects(undefined) }
       }}>{item.title}</button>)}
     </Dialog>}

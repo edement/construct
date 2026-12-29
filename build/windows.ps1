@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force $toolsPath | Out-Null
 function Invoke-Checked {
     param([string]$Program, [string[]]$Arguments)
     & $Program @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "$Program завершился с кодом $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "$Program exited with code $LASTEXITCODE." }
 }
 
 function Get-BuildAsset {
@@ -18,12 +18,12 @@ function Get-BuildAsset {
         $download = "$target.download"
         Invoke-Checked curl.exe @('-fsSL', '--retry', '2', '-o', $download, $Url)
         if ($Sha256 -and (Get-FileHash -LiteralPath $download).Hash -ne $Sha256) {
-            throw "Контрольная сумма $Name не совпадает"
+            throw "Checksum mismatch for $Name."
         }
         Move-Item -LiteralPath $download -Destination $target -Force
     }
     if ($Sha256 -and (Get-FileHash -LiteralPath $target).Hash -ne $Sha256) {
-        throw "Контрольная сумма $Name не совпадает"
+        throw "Checksum mismatch for $Name."
     }
     return $target
 }
@@ -35,7 +35,7 @@ if (Test-Path -LiteralPath (Join-Path $toolsPath 'numpy.zip')) {
 } else {
     $numpyInfo = Invoke-RestMethod 'https://pypi.org/pypi/numpy/2.4.0/json'
     $numpyWheel = $numpyInfo.urls | Where-Object filename -eq 'numpy-2.4.0-cp313-cp313-win_amd64.whl'
-    if ($null -eq $numpyWheel) { throw 'Колесо NumPy для CPython 3.13 Windows x64 не найдено' }
+    if ($null -eq $numpyWheel) { throw 'NumPy wheel for CPython 3.13 on Windows x64 was not found.' }
     $numpyArchive = Get-BuildAsset 'numpy.zip' $numpyWheel.url $numpyHash
 }
 
@@ -43,7 +43,7 @@ $pythonRoot = Join-Path $root 'bin/runtime/python'
 Expand-Archive -LiteralPath $pythonArchive -DestinationPath $pythonRoot -Force
 Expand-Archive -LiteralPath $numpyArchive -DestinationPath (Join-Path $pythonRoot 'Lib/site-packages') -Force
 Add-Content -LiteralPath (Join-Path $pythonRoot 'python313._pth') -Value 'Lib/site-packages'
-Invoke-Checked (Join-Path $pythonRoot 'python.exe') @('-I', '-c', 'import numpy; print("NumPy", numpy.__version__)')
+Invoke-Checked (Join-Path $pythonRoot 'python.exe') @('-I', '-c', 'import numpy; print(numpy.__name__, numpy.__version__)')
 
 $env:GOOS = 'windows'
 $env:GOARCH = 'amd64'
@@ -69,12 +69,12 @@ if ($Package) {
     $webview = Get-BuildAsset 'webview.exe' 'https://go.microsoft.com/fwlink/?linkid=2124701' ''
     $signature = Get-AuthenticodeSignature -LiteralPath $webview
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
-        throw 'Не удалось проверить подпись Microsoft у установщика WebView2'
+        throw 'Could not verify the Microsoft signature on the WebView2 installer.'
     }
     $nsisDir = Join-Path $toolsPath 'nsis'
     Expand-Archive -LiteralPath $nsis -DestinationPath $nsisDir -Force
     $compiler = Get-ChildItem -LiteralPath $nsisDir -Filter 'makensis.exe' -Recurse |
         Where-Object { $_.Directory.Name -ieq 'Bin' } | Select-Object -First 1
-    if ($null -eq $compiler) { throw 'Компилятор NSIS не найден' }
+    if ($null -eq $compiler) { throw 'NSIS compiler was not found.' }
     Invoke-Checked $compiler.FullName @('/INPUTCHARSET', 'UTF8', (Join-Path $PSScriptRoot 'windows.nsi'))
 }

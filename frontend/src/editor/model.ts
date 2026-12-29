@@ -1,4 +1,4 @@
-import type { Node, XYPosition } from '@xyflow/react'
+export type Point = { x: number; y: number }
 
 export type Template = {
   id: string
@@ -11,13 +11,17 @@ export type Template = {
   code?: string
 }
 
-export type Block = Node<{
-  template: Template
-  params: Record<string, string>
-  error?: string
-}, 'block'>
+export type Block = {
+  id: string
+  type: 'block'
+  position: Point
+  width: number
+  height: number
+  data: { template: Template; params: Record<string, string>; error?: string }
+}
 
 export type Anchor = { side: 'left' | 'right' | 'top' | 'bottom'; offset: number }
+export type Draft = { from: string; output: string; start: Anchor; cursor: Point }
 export type Wire = {
   id: string
   from: string
@@ -41,7 +45,7 @@ export function newProject(): Project {
 export const size = { width: 184, height: 64 }
 const gap = 8
 
-export function freePosition(target: XYPosition, blocks: Block[], exclude?: string): XYPosition {
+export function freePosition(target: Point, blocks: Block[], exclude?: string): Point {
   const obstacles = blocks.filter(block => block.id !== exclude).map(block => block.position)
   const free = (x: number, y: number) => obstacles.every(p =>
     x + size.width + gap <= p.x || p.x + size.width + gap <= x ||
@@ -74,7 +78,7 @@ export function freePosition(target: XYPosition, blocks: Block[], exclude?: stri
   return best
 }
 
-export function anchorAt(block: Block, point: XYPosition): Anchor {
+export function anchorAt(block: Block, point: Point): Anchor {
   const x = point.x - block.position.x
   const y = point.y - block.position.y
   const candidates: [number, Anchor][] = [
