@@ -149,7 +149,7 @@ func readBIN(ctx context.Context, input io.Reader, source string) ([]workflow.Sa
 	}
 }
 
-func Export(ctx context.Context, block workflow.Block, input workflow.Streams) (workflow.Outcome, error) {
+func Export(ctx context.Context, block workflow.Block, input workflow.Streams, tables map[string]workflow.Table) (workflow.Outcome, error) {
 	path := block.Params["path"]
 	if path == "" {
 		return workflow.Outcome{}, errors.New("выберите выходной файл в настройках блока")
@@ -160,7 +160,13 @@ func Export(ctx context.Context, block workflow.Block, input workflow.Streams) (
 	}
 	defer os.Remove(file.Name())
 	values := input["values"]
-	err = json.NewEncoder(file).Encode(values)
+	count := len(values)
+	if table, ok := tables["values"]; ok {
+		count = len(table.Rows)
+		err = writeTable(ctx, file, table)
+	} else {
+		err = json.NewEncoder(file).Encode(values)
+	}
 	closeErr := file.Close()
 	if err := errors.Join(err, closeErr, ctx.Err()); err != nil {
 		return workflow.Outcome{}, err
@@ -176,5 +182,30 @@ func Export(ctx context.Context, block workflow.Block, input workflow.Streams) (
 	if err != nil {
 		return workflow.Outcome{}, err
 	}
-	return workflow.Outcome{Report: map[string]any{"файл": path, "записей": len(values)}}, nil
+	return workflow.Outcome{Report: map[string]any{"файл": path, "записей": count}}, nil
+}
+
+func writeTable(ctx context.Context, writer io.Writer, table workflow.Table) error {
+	output := bufio.NewWriter(writer)
+	if err := output.WriteByte('['); err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(output)
+	for i := range table.Rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if i > 0 {
+			if err := output.WriteByte(','); err != nil {
+				return err
+			}
+		}
+		if err := encoder.Encode(table.Record(i)); err != nil {
+			return err
+		}
+	}
+	if _, err := output.WriteString("]\n"); err != nil {
+		return err
+	}
+	return output.Flush()
 }

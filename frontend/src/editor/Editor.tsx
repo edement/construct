@@ -1,5 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Board, type BoardHandle, type BoardPointer } from './Board'
+import { BlockBank } from './BlockBank'
+import { CSVSettings } from './CSVSettings'
+import { acceptsConnection, csvOutputs, csvProfile, outputIssue, outputsOf, type FileDrop } from './csvModel'
 import { BlockSettings, Dialog, SaveProjectForm, TemplateForm } from './Dialogs'
 import { FileMenu } from './FileMenu'
 import { anchorAt, freePosition, newProject, reaches, size, type Block, type Draft, type Point, type Project, type RunResult, type Template, type Wire } from './model'
@@ -28,11 +31,51 @@ export function Editor() {
   const [dirty, setDirty] = useState(false)
   const board = useRef<BoardHandle>(null)
   const revision = useRef(0)
+  const dropRevision = useRef(0)
   const { blocks, wires } = project
 
   useEffect(() => {
     desktop.templates().then(setTemplates).catch(reason => setStatus(String(reason)))
   }, [])
+
+  const receiveCSV = useEffectEvent(async (drop: FileDrop) => {
+    const block = board.current?.blockAtClient(drop)
+    if (!block || block.data.template.operation !== 'csv') {
+      setStatus('Перетащите файл на блок «Источник CSV».')
+      return
+    }
+    if (drop.paths.length !== 1 || !/\.csv$/i.test(drop.paths[0])) {
+      setStatus('Перетащите один файл с расширением .csv.')
+      return
+    }
+    if (configuration || templateForm || projects || showResult || saveDialog) return
+    const token = ++dropRevision.current
+    const path = drop.paths[0]
+    const params = { ...block.data.params, path }
+    const updated = { ...block, data: { ...block.data, params } }
+    setProject(current => ({
+      ...current, blocks: current.blocks.map(item => item.id === block.id ? updated : item),
+    }))
+    markDirty()
+    cancelConnection()
+    setStatus('Чтение заголовков CSV…')
+    try {
+      const preview = await desktop.inspectCSV(path, csvProfile(params))
+      if (token !== dropRevision.current) return
+      if (csvOutputs(params).some(output => outputIssue(output, preview))) {
+        setConfiguration(updated)
+        setStatus('Проверьте соответствие столбцов CSV.')
+      } else {
+        setStatus(`Выбран файл ${path.split(/[\\/]/).at(-1)}.`)
+      }
+    } catch (reason) {
+      if (token !== dropRevision.current) return
+      setStatus(String(reason))
+      setConfiguration(updated)
+    }
+  })
+
+  useEffect(() => desktop.onCSVFileDrop(drop => { void receiveCSV(drop) }), [])
 
   function cancelConnection() {
     setMenu(undefined)
@@ -86,7 +129,16 @@ export function Editor() {
 
   function targetLink({ client, world }: BoardPointer, block: Block) {
     if (!draft || menu?.kind === 'confirm') return
-    const choices = block.data.template.inputs.filter(input => !wires.some(wire => wire.to === block.id && wire.input === input))
+    const source = blocks.find(item => item.id === draft.from)
+    if (!source) return
+    if (!acceptsConnection(source, block)) {
+      setStatus('Несовместимые типы портов. Для числового ряда используйте «Выбрать столбец».')
+      return
+    }
+    const occupied = new Set(pythonInputs(block.id))
+    const choices = block.data.template.operation === 'python'
+      ? [nextInputName(outputsOf(source).find(port => port.id === draft.output)?.name ?? draft.output, occupied)]
+      : block.data.template.inputs.filter(input => !occupied.has(input))
     if (!choices.length || reaches(wires, block.id, draft.from)) {
       setStatus(choices.length ? 'Связь образует цикл.' : 'У блока нет свободного входа.')
       return
@@ -96,7 +148,19 @@ export function Editor() {
     setMenu({ kind: 'confirm', ...client, wire, choices })
   }
 
+  function pythonInputs(blockId?: string) {
+    return wires.filter(wire => wire.to === blockId).map(wire => wire.input)
+  }
+
+  function nextInputName(output: string, occupied: Set<string>) {
+    const name = output.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim() || 'input'
+    let input = name
+    for (let suffix = 2; occupied.has(input); suffix++) input = `${name}_${suffix}`
+    return input
+  }
+
   function deleteBlock(id: string) {
+    dropRevision.current++
     setProject(current => ({
       ...current,
       blocks: current.blocks.filter(block => block.id !== id),
@@ -157,9 +221,7 @@ export function Editor() {
       ? current.map(item => item.id === template.id ? template : item) : [...current, template])
     const blockId = templateForm?.blockId
     if (blockId) {
-      const keep = (wire: Wire) =>
-        (wire.from !== blockId || template.outputs.includes(wire.output)) &&
-        (wire.to !== blockId || template.inputs.includes(wire.input))
+      const keep = (wire: Wire) => wire.from !== blockId || template.outputs.includes(wire.output)
       const removed = wires.length - wires.filter(keep).length
       setProject(current => ({
         ...current,
@@ -190,6 +252,7 @@ export function Editor() {
   }
 
   function replaceProject(next: Project, existing = false) {
+    dropRevision.current++
     setProject(next)
     setSaved(existing)
     setDirty(false)
@@ -201,6 +264,21 @@ export function Editor() {
   }
 
   const confirmDiscard = () => !dirty || window.confirm('Схема содержит несохранённые изменения. Продолжить?')
+
+  function saveSettings(block: Block, params: Block['data']['params']) {
+    dropRevision.current++
+    const validOutputs = block.data.template.operation === 'csv' ? new Set(csvOutputs(params).map(out => out.id)) : undefined
+    const keep = (wire: Wire) => !validOutputs || wire.from !== block.id || validOutputs.has(wire.output)
+    const removed = wires.length - wires.filter(keep).length
+    setProject(current => ({
+      ...current,
+      blocks: current.blocks.map(item => item.id === block.id ? { ...item, data: { ...item.data, params } } : item),
+      wires: current.wires.filter(keep),
+    }))
+    if (removed) setStatus(`Удалено связей с удалёнными выходами: ${removed}.`)
+    markDirty()
+    setConfiguration(undefined)
+  }
 
   return <main className="workspace">
     <section className="work-area">
@@ -242,27 +320,21 @@ export function Editor() {
         }} />
       <footer className="status" role="status">{status || (draft ? 'Выберите блок для подключения. Esc — отмена.' : 'Перетащите пустой участок доски левой кнопкой.')}</footer>
     </section>
-    <aside className="bank">
-      <header><h2>Банк блоков</h2><button onClick={() => setTemplateForm({})}>Создать блок</button></header>
-      <ul>{templates.map(template => <li key={template.id}>
-        <button className="template" onClick={() => add(template)}>{template.title}</button>
-        {template.operation === 'python' && <button aria-label={`Изменить ${template.title}`} title="Изменить шаблон"
-          onClick={() => setTemplateForm({ template })}>✎</button>}
-      </li>)}</ul>
-    </aside>
+    <BlockBank templates={templates} onAdd={add} onCreate={() => setTemplateForm({})}
+      onEdit={template => setTemplateForm({ template })} />
     {menu && <div className="menu" style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 230)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 190)) }}>
       {menu.kind === 'block' && <>
-        {menu.block.data.template.outputs.map(output => <button key={output} onClick={() => startLink(menu.block, output, menu.world)}>
-          Добавить вывод{menu.block.data.template.outputs.length > 1 ? ` · ${output}` : ''}
+        {outputsOf(menu.block).map(output => <button key={output.id} onClick={() => startLink(menu.block, output.id, menu.world)}>
+          Добавить вывод{outputsOf(menu.block).length > 1 || menu.block.data.template.operation === 'csv' ? ` · ${output.name}` : ''}
         </button>)}
         <button onClick={() => editBlock(menu.block)}>Настроить</button>
         <button onClick={() => deleteBlock(menu.block.id)}>Удалить блок</button>
       </>}
       {menu.kind === 'wire' && <button onClick={() => {
-        setProject(current => ({ ...current, wires: current.wires.filter(wire => wire.id !== menu.wire.id) }))
-        markDirty()
-        cancelConnection()
-      }}>Удалить связь</button>}
+          setProject(current => ({ ...current, wires: current.wires.filter(wire => wire.id !== menu.wire.id) }))
+          markDirty()
+          cancelConnection()
+        }}>Удалить связь</button>}
       {menu.kind === 'confirm' && <>
         <p>Подключить вывод?</p>
         {menu.choices.length > 1 && <select aria-label="Вход блока" value={menu.wire.input}
@@ -277,15 +349,13 @@ export function Editor() {
       </>}
     </div>}
     {configuration && <Dialog title={configuration.data.template.title} onClose={() => setConfiguration(undefined)}>
-      <BlockSettings block={configuration} chooseFile={desktop.chooseFile} onSave={params => {
-        setProject(current => ({ ...current, blocks: current.blocks.map(block => block.id === configuration.id
-          ? { ...block, data: { ...block.data, params } } : block) }))
-        markDirty()
-        setConfiguration(undefined)
-      }} />
+      {configuration.data.template.operation === 'csv'
+        ? <CSVSettings key={configuration.id} block={configuration} onSave={params => saveSettings(configuration, params)} />
+        : <BlockSettings block={configuration} chooseFile={desktop.chooseFile} onSave={params => saveSettings(configuration, params)} />}
     </Dialog>}
     {templateForm && <Dialog title={templateForm.template ? 'Изменить шаблон' : 'Создать Python-блок'} onClose={() => setTemplateForm(undefined)}>
-      <TemplateForm template={templateForm.template} onSave={saveTemplate} onTest={desktop.test} />
+      <TemplateForm template={templateForm.template} inputs={pythonInputs(templateForm.blockId)}
+        onSave={saveTemplate} onTest={desktop.test} />
     </Dialog>}
     {saveDialog && <Dialog title={saveDialog === 'copy' ? 'Сохранить схему как' : 'Сохранить схему'}
       onClose={() => { if (!saving) setSaveDialog(undefined) }}>

@@ -15,7 +15,7 @@ import (
 func Operations() map[string]Operation {
 	return map[string]Operation{
 		"normalize": normalize, "filter": filter, "match": match,
-		"formula": formula, "preview": preview,
+		"formula": formula,
 	}
 }
 
@@ -103,7 +103,12 @@ func timeOrdered(samples []Sample) bool {
 	return true
 }
 
-func preview(_ context.Context, _ Block, input Streams) (Outcome, error) {
+func Preview(_ context.Context, _ Block, input Streams, tables map[string]Table) (Outcome, error) {
+	if table, ok := tables["values"]; ok {
+		return Outcome{Report: map[string]any{
+			"столбцы": table.Columns, "записей": len(table.Rows), "данные": table.Records(50),
+		}}, nil
+	}
 	values := input["values"]
 	return Outcome{Report: map[string]any{"записей": len(values), "данные": values[:min(50, len(values))]}}, nil
 }

@@ -1,5 +1,6 @@
 import { connection, portPoint, wireCurve, type Camera } from './boardGeometry'
 import { size, type Block, type Draft, type Point, type Wire } from './model'
+import { outputsOf } from './csvModel'
 
 export function readBoardTheme(canvas: HTMLCanvasElement) {
   const styles = getComputedStyle(canvas)
@@ -19,6 +20,7 @@ type Frame = {
   blocks: Block[]
   wires: Wire[]
   selected?: string
+  dropTarget?: string
   draft?: Draft
   cursor?: Point
   pending?: Wire
@@ -26,7 +28,7 @@ type Frame = {
 }
 
 export function paintBoard(ctx: CanvasRenderingContext2D, frame: Frame) {
-  const { camera, ratio, blocks, wires, pending, selected, draft, cursor, theme } = frame
+  const { camera, ratio, blocks, wires, pending, selected, dropTarget, draft, cursor, theme } = frame
   // Every frame covers the full opaque backing store before drawing the current scene.
   ctx.resetTransform()
   ctx.fillStyle = theme.background
@@ -63,7 +65,8 @@ export function paintBoard(ctx: CanvasRenderingContext2D, frame: Frame) {
     ctx.roundRect(x + .5, y + .5, size.width - 1, size.height - 1, 8)
     ctx.fillStyle = theme.block
     ctx.fill()
-    ctx.strokeStyle = error ? theme.error : block.id === selected ? theme.selected : theme.border
+    ctx.strokeStyle = block.id === dropTarget ? theme.connection : error ? theme.error : block.id === selected ? theme.selected : theme.border
+    ctx.lineWidth = block.id === dropTarget ? 3 : 1
     ctx.stroke()
 
     ctx.fillStyle = theme.text
@@ -72,7 +75,7 @@ export function paintBoard(ctx: CanvasRenderingContext2D, frame: Frame) {
     ctx.fillStyle = theme.muted
     ctx.font = `11.5px ${theme.font}`
     const details = error ? 'Ошибка обработки' : template.operation === 'python' ? 'Python'
-      : `Входы ${template.inputs.length} · Выходы ${template.outputs.length}`
+      : `Входы ${template.inputs.length} · Выходы ${outputsOf(block).length}`
     drawLabel(ctx, details, x + 12, y + 46)
   }
   ctx.resetTransform()

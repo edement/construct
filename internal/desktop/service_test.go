@@ -46,6 +46,8 @@ func TestSavedSchemeAndPythonVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	graph := scheme("average")
+	graph.Wires[2].Input = "left"
+	graph.Wires[3].Input = "right"
 	document, err := json.Marshal(struct {
 		catalog.ProjectTitle
 		workflow.Graph

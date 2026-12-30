@@ -6,6 +6,7 @@ import { freePosition, size, type Block, type Draft, type Point, type Wire } fro
 export type BoardHandle = {
   placeBlock: (blocks: Block[]) => Point | undefined
   fit: (blocks: Block[]) => void
+  blockAtClient: (point: Point) => Block | undefined
 }
 
 export type BoardPointer = { client: Point; world: Point }
@@ -47,6 +48,7 @@ export function Board(props: Props) {
   const gesture = useRef<Gesture>(undefined)
   const preview = useRef<{ id: string; position: Point }>(undefined)
   const selected = useRef<string>(undefined)
+  const dropTarget = useRef<string>(undefined)
   const draftCursor = useRef<Point>(undefined)
   const lastClick = useRef<{ id: string; time: number; point: Point }>(undefined)
 
@@ -78,7 +80,9 @@ export function Board(props: Props) {
       const view = displayCamera()
       theme.current ??= readBoardTheme(element)
       paintBoard(ctx, {
-        ...current, camera: view, ratio, blocks: visibleBlocks, selected: selected.current,
+        camera: view, ratio, blocks: visibleBlocks, wires: current.wires,
+        draft: current.draft, pending: current.pending, selected: selected.current,
+        dropTarget: dropTarget.current,
         cursor: draftCursor.current && worldPoint(draftCursor.current, view), theme: theme.current,
       })
     })
@@ -127,6 +131,7 @@ export function Board(props: Props) {
   }, [])
 
   useImperativeHandle(ref, () => ({
+    blockAtClient: hitBlockAtClient,
     placeBlock(items) {
       const element = canvas.current
       if (!element) return
@@ -157,6 +162,13 @@ export function Board(props: Props) {
       schedulePaint()
     },
   }), [])
+
+  function hitBlockAtClient(point: Point) {
+    const rect = canvas.current?.getBoundingClientRect()
+    if (!rect || point.x < rect.left || point.x >= rect.right || point.y < rect.top || point.y >= rect.bottom) return
+    const local = { x: point.x - rect.left, y: point.y - rect.top }
+    return blockAt(latest.current.blocks, worldPoint(local, displayCamera()))
+  }
 
   function pointer(event: PointerEvent<HTMLCanvasElement>) {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -266,8 +278,19 @@ export function Board(props: Props) {
   }
 
   return <div className="board">
-    <canvas className="board-canvas" ref={canvas} tabIndex={0} aria-label="Рабочая доска"
+    <canvas className="board-canvas" id="workflow-board" data-file-drop-target ref={canvas} tabIndex={0} aria-label="Рабочая доска"
       onContextMenu={event => event.preventDefault()} onAuxClick={event => event.preventDefault()}
+      onDragOver={event => {
+        const block = event.dataTransfer.types.includes('Files') &&
+          hitBlockAtClient({ x: event.clientX, y: event.clientY })
+        const next = block && block.data.template.operation === 'csv' ? block.id : undefined
+        if (dropTarget.current !== next) {
+          dropTarget.current = next
+          schedulePaint()
+        }
+      }}
+      onDragLeave={() => { dropTarget.current = undefined; schedulePaint() }}
+      onDrop={() => { dropTarget.current = undefined; schedulePaint() }}
       onPointerDown={down} onPointerMove={move} onPointerUp={event => end(event)}
       onPointerCancel={event => end(event, true)} onLostPointerCapture={event => end(event, true)}
       onKeyDown={event => {

@@ -6,6 +6,7 @@ const labels: Record<string, string> = {
   factor: 'Множитель', offset: 'Смещение', min: 'Минимум', max: 'Максимум',
   tolerance: 'Допуск по времени', expression: 'Выражение',
   overwrite: 'Перезаписать существующий файл',
+  time: 'Столбец времени (необязательно)',
 }
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -47,7 +48,8 @@ export function BlockSettings({ block, onSave, chooseFile }: {
   const [error, setError] = useState('')
   const set = (key: string, value: string) => setParams(current => ({ ...current, [key]: value }))
   return <form onSubmit={event => { event.preventDefault(); onSave(params) }}>
-    {Object.entries(params).map(([key, value]) => <label key={key}>{labels[key] ?? key}
+    {Object.entries(params).map(([key, value]) => <label key={key}>{key === 'field' &&
+      block.data.template.operation === 'column' ? 'Название столбца' : labels[key] ?? key}
       <span className="line">
         {key === 'format' ?
           <select name={key} value={value} onChange={event => set(key, event.target.value)}>
@@ -71,20 +73,20 @@ export function BlockSettings({ block, onSave, chooseFile }: {
   </form>
 }
 
-const example = 'def run(inputs, params):\n    return {"values": [x * 2 for x in inputs["values"]]}\n'
+const example = 'def run(inputs, params):\n    return {"values": [1, 2, 3]}\n'
 
-export function TemplateForm({ template, onSave, onTest }: {
+export function TemplateForm({ template, inputs, onSave, onTest }: {
   template?: Template
+  inputs: string[]
   onSave: (template: Template, copy: boolean) => Promise<void>
   onTest: (template: Template, input: string) => Promise<string>
 }) {
   const [title, setTitle] = useState(template?.title ?? '')
-  const [inputs, setInputs] = useState(template?.inputs.join(', ') ?? 'values')
   const [outputs, setOutputs] = useState(template?.outputs.join(', ') ?? 'values')
   const [defaults, setDefaults] = useState(JSON.stringify(template?.defaults ?? {}))
   const [code, setCode] = useState(template?.code ?? example)
   const [testInput, setTestInput] = useState(() => JSON.stringify(
-    Object.fromEntries((template?.inputs ?? ['values']).map(name => [name, [1, 2, 3]])),
+    Object.fromEntries(inputs.map(name => [name, [1, 2, 3]])),
   ))
   const [copyTitle, setCopyTitle] = useState<string>()
   const [feedback, setFeedback] = useState('')
@@ -107,7 +109,7 @@ export function TemplateForm({ template, onSave, onTest }: {
     }
     return {
       id: template?.id ?? crypto.randomUUID(), version: (template?.version ?? 0) + 1,
-      operation: 'python', title: name.trim(), code, inputs: ports(inputs),
+      operation: 'python', title: name.trim(), code, inputs: [],
       outputs: ports(outputs), defaults: parameters,
     }
   }
@@ -116,7 +118,7 @@ export function TemplateForm({ template, onSave, onTest }: {
     setBusy(true)
     try {
       const value = collect(test ? title : copyTitle ?? title)
-      if (test) setFeedback(await onTest(value, testInput))
+      if (test) setFeedback(await onTest({ ...value, inputs }, testInput))
       else await onSave(value, copyTitle !== undefined)
     } catch (reason) { setFeedback(String(reason)) }
     finally { setBusy(false) }
@@ -124,12 +126,12 @@ export function TemplateForm({ template, onSave, onTest }: {
   return <form onSubmit={event => { event.preventDefault(); void perform(false) }}>
     <label>Название<input autoFocus required={copyTitle === undefined} value={title} onChange={event => setTitle(event.target.value)} /></label>
     <div className="line">
-      <label>Входы через запятую<input value={inputs} onChange={event => setInputs(event.target.value)} /></label>
+      <label>Входы<input readOnly value={inputs.join(', ')} /></label>
       <label>Выходы через запятую<input required value={outputs} onChange={event => setOutputs(event.target.value)} /></label>
     </div>
     <label>Параметры (JSON)<input value={defaults} onChange={event => setDefaults(event.target.value)} /></label>
     <label>Код Python<textarea spellCheck={false} rows={7} value={code} onChange={event => setCode(event.target.value)} /></label>
-    <label className="import">Импортировать .py<input type="file" accept=".py" onChange={async event => {
+    <label>Импортировать .py<input type="file" accept=".py" onChange={async event => {
       const file = event.target.files?.[0]
       if (file) setCode(await file.text())
     }} /></label>

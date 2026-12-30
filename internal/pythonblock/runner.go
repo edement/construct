@@ -27,14 +27,14 @@ type Runner struct {
 }
 
 type request struct {
-	Code    string               `json:"code"`
-	Inputs  map[string][]float64 `json:"inputs"`
-	Params  map[string]string    `json:"params"`
-	Outputs []string             `json:"outputs"`
+	Code    string            `json:"code"`
+	Inputs  map[string]any    `json:"inputs"`
+	Params  map[string]string `json:"params"`
+	Outputs []string          `json:"outputs"`
 }
 
-func (r Runner) Operation(ctx context.Context, block workflow.Block, input workflow.Streams) (workflow.Outcome, error) {
-	values := make(map[string][]float64, len(input))
+func (r Runner) Operation(ctx context.Context, block workflow.Block, input workflow.Streams, tables map[string]workflow.Table) (workflow.Outcome, error) {
+	values := make(map[string]any, len(input)+len(tables))
 	for name, stream := range input {
 		data := make([]float64, 0, len(stream))
 		for _, sample := range stream {
@@ -42,38 +42,40 @@ func (r Runner) Operation(ctx context.Context, block workflow.Block, input workf
 		}
 		values[name] = data
 	}
-	output, log, err := r.Run(ctx, block.Template, block.Params, values)
-	return workflow.Outcome{Streams: output, Warning: log}, err
+	for name, table := range tables {
+		values[name] = table.Records(len(table.Rows))
+	}
+	return r.Run(ctx, block.Template, block.Params, values)
 }
 
-func (r Runner) Run(ctx context.Context, template workflow.Template, params map[string]string, input map[string][]float64) (workflow.Streams, string, error) {
+func (r Runner) Run(ctx context.Context, template workflow.Template, params map[string]string, input map[string]any) (workflow.Outcome, error) {
 	if len(input) != len(template.Inputs) {
-		return nil, "", errors.New("тестовые данные должны содержать все объявленные входы")
+		return workflow.Outcome{}, errors.New("тестовые данные должны содержать все объявленные входы")
 	}
 	for _, name := range template.Inputs {
 		if input[name] == nil {
-			return nil, "", fmt.Errorf("вход «%s» должен содержать массив чисел", name)
+			return workflow.Outcome{}, fmt.Errorf("вход «%s» должен содержать массив чисел или записей", name)
 		}
 	}
 	if _, err := os.Stat(r.Executable); err != nil {
-		return nil, "", errors.New("среда Python отсутствует рядом с приложением")
+		return workflow.Outcome{}, errors.New("среда Python отсутствует рядом с приложением")
 	}
 	dir, err := os.MkdirTemp(r.TempDir, "python-block-")
 	if err != nil {
-		return nil, "", err
+		return workflow.Outcome{}, err
 	}
 	defer os.RemoveAll(dir)
 	requestPath := filepath.Join(dir, "input.json")
 	resultPath := filepath.Join(dir, "result.json")
 	data, err := json.Marshal(request{template.Code, input, params, template.Outputs})
 	if err != nil {
-		return nil, "", err
+		return workflow.Outcome{}, err
 	}
 	if len(data) > maxResultBytes {
-		return nil, "", errors.New("входные данные Python-блока превышают 32 МиБ")
+		return workflow.Outcome{}, errors.New("входные данные Python-блока превышают 32 МиБ")
 	}
 	if err := os.WriteFile(requestPath, data, 0600); err != nil {
-		return nil, "", err
+		return workflow.Outcome{}, err
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -86,47 +88,25 @@ func (r Runner) Run(ctx context.Context, template workflow.Template, params map[
 	err = cmd.Run()
 	log := strings.TrimSpace(logs.String())
 	if runCtx.Err() != nil {
-		return nil, "", fmt.Errorf("Python-блок остановлен: %w", runCtx.Err())
+		return workflow.Outcome{}, fmt.Errorf("Python-блок остановлен: %w", runCtx.Err())
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("ошибка Python: %s (%w)", log, err)
+		return workflow.Outcome{}, fmt.Errorf("ошибка Python: %s (%w)", log, err)
 	}
 	info, err := os.Stat(resultPath)
 	if err != nil {
-		return nil, log, err
+		return workflow.Outcome{}, err
 	}
 	if info.Size() > maxResultBytes {
-		return nil, log, errors.New("результат Python-блока превышает 32 МиБ")
+		return workflow.Outcome{}, errors.New("результат Python-блока превышает 32 МиБ")
 	}
 	raw, err := os.ReadFile(resultPath)
 	if err != nil {
-		return nil, log, err
+		return workflow.Outcome{}, err
 	}
-	streams, err := decodeOutputs(raw, template.Outputs)
-	return streams, log, err
-}
-
-func decodeOutputs(raw []byte, outputs []string) (workflow.Streams, error) {
-	var ports map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &ports); err != nil {
-		return nil, err
-	}
-	result := make(workflow.Streams)
-	for _, name := range outputs {
-		var values []*float64
-		if err := json.Unmarshal(ports[name], &values); err != nil || values == nil {
-			return nil, fmt.Errorf("выход «%s» должен содержать массив чисел", name)
-		}
-		samples := make([]workflow.Sample, 0, len(values))
-		for _, value := range values {
-			if value == nil {
-				return nil, fmt.Errorf("выход «%s» содержит пустое значение", name)
-			}
-			samples = append(samples, workflow.Sample{Value: *value})
-		}
-		result[name] = samples
-	}
-	return result, nil
+	result, err := decodeOutputs(raw, template.Outputs)
+	result.Warning = log
+	return result, err
 }
 
 type limitedLog struct {

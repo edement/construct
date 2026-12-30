@@ -36,6 +36,9 @@ func Open(path string) (*Store, error) {
 		CREATE TABLE IF NOT EXISTS projects (
 			id TEXT PRIMARY KEY, title TEXT NOT NULL, document TEXT NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS csv_profiles (
+			name TEXT COLLATE NOCASE PRIMARY KEY, document TEXT NOT NULL
+		);
 	`)
 	if err != nil {
 		_ = db.Close()

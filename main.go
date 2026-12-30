@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"instrument-workbench/internal/catalog"
 	"instrument-workbench/internal/desktop"
@@ -47,7 +48,7 @@ func main() {
 		},
 		Windows: application.WindowsOptions{WebviewUserDataPath: filepath.Join(data, "WebView2")},
 	})
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "Конвейер измерений",
 		Width:            1200,
 		Height:           760,
@@ -55,6 +56,16 @@ func main() {
 		MinHeight:        480,
 		BackgroundColour: application.NewRGB(33, 33, 36),
 		URL:              "/",
+		EnableFileDrop:   true,
+	})
+	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		details := event.Context().DropTargetDetails()
+		if details == nil || details.ElementID != "workflow-board" {
+			return
+		}
+		app.Event.Emit("workbench:csv-drop", map[string]any{
+			"x": details.X, "y": details.Y, "paths": event.Context().DroppedFiles(),
+		})
 	})
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

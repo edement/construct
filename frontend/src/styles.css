@@ -23,8 +23,7 @@ h3 { font-size: 14px; }
 .work-area { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; }
 .toolbar, .bank header { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 60px; padding: 10px 16px; border-bottom: 1px solid #38383f; }
 .toolbar { background: #242428 }
-.project-title { min-width: 100px; max-width: 250px; width: 100%; background: transparent; border-color: transparent; font-weight: 600; }
-.project-title:hover, .project-title:focus { border-color: #44444c; }
+.project-title { min-width: 100px; max-width: 250px; width: 100%; font-weight: 600; }
 .toolbar-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 
 .file-menu { position: relative; }
@@ -52,8 +51,13 @@ h3 { font-size: 14px; }
 .file-actions kbd { color: #bfbbc8; font: inherit; font-size: .85em; }
 
 .bank { background: #19191c; border-left: 1px solid #38383f; min-height: 0; display: flex; flex-direction: column; }
-.bank header { justify-content: space-between; }
-.bank ul { list-style: none; padding: 8px; margin: 0; overflow: auto; }
+.bank-groups { min-height: 0; overflow: auto; padding: 8px; }
+.bank-groups details + details { border-top: 1px solid #38383f; }
+.bank-groups summary { cursor: pointer; padding: 9px 10px; font-weight: 600; }
+.bank-groups summary:hover { background: #2b2535; }
+.bank-groups summary:focus-visible { outline-offset: -2px; }
+.bank ul { list-style: none; padding: 0 0 4px 8px; margin: 0; }
+.bank ul:empty { display: none; }
 .bank li { display: flex; gap: 4px; padding: 2px; }
 .bank .template { flex: 1; text-align: left; border-color: transparent; background: transparent; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bank .template:hover { background: #2b2535; }
@@ -99,6 +103,15 @@ h3 { font-size: 14px; }
 .dialog .project-choice { display: block; width: 100%; text-align: left; margin-bottom: 6px; }
 .line { display: flex; align-items: center; gap: 8px; }
 .line input, .line select { flex: 1; min-width: 0; }
+.dialog:has(.csv-settings) { width: min(720px, 92vw); }
+.csv-settings h3, .csv-settings p { margin: 3px 0; }
+.csv-mapping { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 8px; }
+.csv-table { overflow: auto; max-height: 180px; }
+.csv-table table { border-collapse: collapse; }
+.csv-table th, .csv-table td { border-bottom: 1px solid #44444c; padding: 5px 8px; text-align: left; white-space: nowrap; }
+.csv-output { display: grid; gap: 8px; min-width: 0; border: 1px solid #44444c; border-radius: 6px; }
+.csv-settings label.csv-check { display: flex; flex: 0 0 auto; align-items: center; gap: 5px; }
+.csv-fields { display: flex; flex-wrap: wrap; gap: 5px 14px; }
 
 @media (max-width: 900px) {
   .toolbar { align-items: flex-start; flex-direction: column; gap: 5px; }
